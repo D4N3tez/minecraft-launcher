@@ -1,7 +1,8 @@
-# Лаунчер (этап 1)
-1. Установите Rust, Node.js и зависимости Tauri для своей ОС: https://tauri.app/start/prerequisites/
-2. Установите Java той версии, которую попросит лаунчер (Adoptium).
-3. В этой папке: `npm install`, затем `npm run dev` (сборка установщика: `npm run build`).
+# D4N3 Launcher
+A personal, non-commercial Minecraft: Java Edition launcher for Windows, macOS and Linux.
 
-Игра запускается в демо-режиме, пока нет входа через Microsoft.
-Версии 1.19 и новее. Linux только x86_64.
+Status: in development. It currently starts the game in demo mode only.
+Planned: Microsoft sign-in with ownership check, multiple accounts, mods and modpacks.
+Offline or unlicensed play is not supported.
+
+Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
