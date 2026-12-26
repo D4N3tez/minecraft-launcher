@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<style>
+:root{color-scheme:light dark;--bg:#eef2ee;--fg:#17231c;--go:#2e6b4f}
+@media(prefers-color-scheme:dark){:root{--bg:#141d18;--fg:#e3ebe5}}
+body{margin:0;padding:28px;background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif}
+label{display:block;margin:0 0 14px}
+select,input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:9px;font:inherit}
+button{width:100%;padding:16px;border:0;border-radius:4px;background:var(--go);color:#fff;font:700 22px system-ui;cursor:pointer}
+button:disabled{opacity:.5}
+</style>
+<label>Версия игры<select id="ver"></select></label>
+<label>Путь к Java<input id="java" value="java"></label>
+<label>Память, ГБ<input id="mem" type="number" min="1" max="32" value="4"></label>
+<button id="go" disabled>Играть в демо</button>
+<p id="status" role="status">Загружаю список версий…</p>
+<script>
+const {invoke}=window.__TAURI__.core, $=id=>document.getElementById(id);
+const say=t=>$('status').textContent=t;
+window.__TAURI__.event.listen('status',e=>say(e.payload));
+invoke('versions').then(list=>{
+  list.forEach(v=>$('ver').add(new Option(v,v)));
+  $('go').disabled=false; say('Выберите версию');
+}).catch(e=>say('Список версий не загрузился. Проверьте интернет и перезапустите. '+e));
+$('go').onclick=async()=>{
+  $('go').disabled=true;
+  try{say(await invoke('play',{version:$('ver').value,java:$('java').value,memory:Number($('mem').value)||4}))}
+  catch(e){say(e)}
+  $('go').disabled=false;
+};
+</script>
+</html>

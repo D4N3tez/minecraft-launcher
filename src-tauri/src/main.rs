@@ -1,0 +1,157 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use futures::{stream, StreamExt, TryStreamExt};
+use serde_json::Value;
+use sha1::{Digest, Sha1};
+use std::{fs, path::{Path, PathBuf}, process::Command};
+use tauri::Emitter;
+
+const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+type R<T> = Result<T, String>;
+fn e<E: std::fmt::Display>(x: E) -> String { x.to_string() }
+fn s(v: &Value) -> &str { v.as_str().unwrap_or("") }
+
+async fn json(c: &reqwest::Client, url: &str) -> R<Value> {
+    c.get(url).send().await.map_err(e)?.error_for_status().map_err(e)?.json().await.map_err(e)
+}
+
+/// Скачивает файл, если его нет или не совпадает SHA-1.
+async fn download(c: &reqwest::Client, url: String, path: PathBuf, hash: String) -> R<()> {
+    let ok = |b: &[u8]| Sha1::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>() == hash;
+    if fs::read(&path).map(|b| ok(&b)).unwrap_or(false) { return Ok(()); }
+    let bytes = c.get(&url).send().await.map_err(e)?.error_for_status().map_err(e)?.bytes().await.map_err(e)?;
+    if !ok(&bytes) { return Err(format!("Файл повреждён при загрузке: {url}")); }
+    fs::create_dir_all(path.parent().ok_or("Неверный путь")?).map_err(e)?;
+    fs::write(path, bytes).map_err(e)
+}
+
+fn os() -> &'static str {
+    match std::env::consts::OS { "macos" => "osx", x => x }
+}
+
+/// Правила Mojang: действует последнее подходящее. Из «фич» включаем только демо.
+fn allowed(rules: &Value) -> bool {
+    let Some(list) = rules.as_array() else { return true };
+    let mut result = false;
+    for r in list {
+        let os_ok = r["os"]["name"].as_str().map_or(true, |n| n == os());
+        let arch_ok = r["os"]["arch"].as_str().map_or(true, |a| a == std::env::consts::ARCH);
+        let feat_ok = r["features"].as_object().map_or(true, |f| f.keys().all(|k| k == "is_demo_user"));
+        if os_ok && arch_ok && feat_ok { result = r["action"] == "allow"; }
+    }
+    result
+}
+
+fn natives_match(name: &str) -> bool {
+    let Some(class) = name.split(':').nth(3).filter(|c| c.starts_with("natives-")) else { return true };
+    let arch = if std::env::consts::ARCH == "aarch64" { "-arm64" } else { "" };
+    class == format!("natives-{}{arch}", std::env::consts::OS)
+}
+
+#[tauri::command]
+async fn versions() -> R<Vec<String>> {
+    let m = json(&reqwest::Client::new(), MANIFEST).await?;
+    let mut out = vec![];
+    for v in m["versions"].as_array().ok_or("Пустой список версий")? {
+        if v["type"] == "release" { out.push(s(&v["id"]).to_string()); }
+        if v["id"] == "1.19" { break; }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn play(app: tauri::AppHandle, version: String, java: String, memory: u32) -> R<String> {
+    if os() == "linux" && std::env::consts::ARCH != "x86_64" { return Err("Linux на ARM пока не поддерживается".into()); }
+    let say = |t: &str| { let _ = app.emit("status", t); };
+    let c = reqwest::Client::new();
+    let dirs = directories::ProjectDirs::from("dev", "example", "launcher").ok_or("Нет папки данных")?;
+    let root = dirs.data_dir();
+    let (libs, assets) = (root.join("libraries"), root.join("assets"));
+    let game = root.join("instances").join(&version);
+    let natives = game.join("natives");
+    fs::create_dir_all(&natives).map_err(e)?;
+
+    say("Читаю описание версии…");
+    let m = json(&c, MANIFEST).await?;
+    let entry = m["versions"].as_array().and_then(|a| a.iter().find(|v| s(&v["id"]) == version)).ok_or("Версия не найдена")?;
+    let v = json(&c, s(&entry["url"])).await?;
+
+    let mut files: Vec<(String, PathBuf, String)> = vec![];
+    let mut add = |d: &Value, p: PathBuf| files.push((s(&d["url"]).into(), p, s(&d["sha1"]).into()));
+    let mut cp = vec![];
+    for l in v["libraries"].as_array().ok_or("Нет библиотек")? {
+        let a = &l["downloads"]["artifact"];
+        if a.is_null() || !allowed(&l["rules"]) || !natives_match(s(&l["name"])) { continue; }
+        let p = libs.join(s(&a["path"]));
+        cp.push(p.to_string_lossy().into_owned());
+        add(a, p);
+    }
+    let client = root.join("versions").join(format!("{version}.jar"));
+    cp.push(client.to_string_lossy().into_owned());
+    add(&v["downloads"]["client"], client);
+
+    let idx = &v["assetIndex"];
+    let idx_path = assets.join("indexes").join(format!("{}.json", s(&idx["id"])));
+    download(&c, s(&idx["url"]).into(), idx_path.clone(), s(&idx["sha1"]).into()).await?;
+    let index: Value = serde_json::from_slice(&fs::read(idx_path).map_err(e)?).map_err(e)?;
+    for o in index["objects"].as_object().ok_or("Пустой индекс ресурсов")?.values() {
+        let h = s(&o["hash"]);
+        let pre = h.get(..2).ok_or("Неверный хеш")?;
+        files.push((format!("https://resources.download.minecraft.net/{pre}/{h}"), assets.join("objects").join(pre).join(h), h.into()));
+    }
+
+    say(&format!("Проверяю и скачиваю файлы: {}…", files.len()));
+    stream::iter(files).map(|(u, p, h)| download(&c, u, p, h)).buffer_unordered(16).try_collect::<Vec<_>>().await?;
+
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let vars = [
+        ("auth_player_name", "Player".to_string()), ("version_name", version.clone()),
+        ("game_directory", text(&game)), ("assets_root", text(&assets)),
+        ("assets_index_name", s(&idx["id"]).into()), ("auth_uuid", "0".repeat(32)),
+        ("auth_access_token", "0".into()), ("clientid", "0".into()), ("auth_xuid", "0".into()),
+        ("user_type", "msa".into()), ("version_type", "release".into()),
+        ("natives_directory", text(&natives)), ("launcher_name", "launcher".into()),
+        ("launcher_version", "0.1".into()),
+        ("classpath", cp.join(if cfg!(windows) { ";" } else { ":" })),
+    ];
+    let fill = |x: &str| vars.iter().fold(x.to_string(), |acc, (k, val)| acc.replace(&format!("${{{k}}}"), val));
+    let expand = |list: &Value| -> Vec<String> {
+        let mut out = vec![];
+        for a in list.as_array().into_iter().flatten() {
+            if let Some(x) = a.as_str() { out.push(fill(x)); }
+            else if allowed(&a["rules"]) {
+                match &a["value"] {
+                    Value::Array(xs) => out.extend(xs.iter().map(|x| fill(s(x)))),
+                    x => out.push(fill(s(x))),
+                }
+            }
+        }
+        out
+    };
+
+    let need = v["javaVersion"]["majorVersion"].as_u64().unwrap_or(17);
+    let log = fs::File::create(game.join("launcher.log")).map_err(e)?;
+    let mut child = Command::new(&java)
+        .current_dir(&game)
+        .arg(format!("-Xmx{memory}G"))
+        .args(expand(&v["arguments"]["jvm"]))
+        .arg(s(&v["mainClass"]))
+        .args(expand(&v["arguments"]["game"]))
+        .stdout(log.try_clone().map_err(e)?)
+        .stderr(log)
+        .spawn()
+        .map_err(|x| format!("Не удалось запустить Java (нужна Java {need}): {x}"))?;
+
+    say("Запускаю игру…");
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    if let Some(code) = child.try_wait().map_err(e)? {
+        return Err(format!("Игра закрылась ({code}). Нужна Java {need}. Подробности: {}", text(&game.join("launcher.log"))));
+    }
+    Ok("Игра запущена".into())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![versions, play])
+        .run(tauri::generate_context!())
+        .expect("не удалось открыть окно");
+}
