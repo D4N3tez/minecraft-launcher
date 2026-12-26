@@ -1,4 +1,4 @@
 {"productName":"Launcher","version":"0.1.0","identifier":"dev.example.launcher",
 "build":{"frontendDist":"../ui"},
-"app":{"withGlobalTauri":true,"windows":[{"title":"Лаунчер","width":520,"height":440}]},
+"app":{"withGlobalTauri":true,"windows":[{"title":"Лаунчер","width":680,"height":460,"minWidth":640,"minHeight":440}]},
 "bundle":{"active":true,"targets":"all","icon":["icons/icon.png","icons/icon.ico"],"macOS":{"signingIdentity":"-"}}}

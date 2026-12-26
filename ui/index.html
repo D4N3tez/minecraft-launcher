@@ -1,32 +1,131 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <style>
-:root{color-scheme:light dark;--bg:#eef2ee;--fg:#17231c;--go:#2e6b4f}
-@media(prefers-color-scheme:dark){:root{--bg:#141d18;--fg:#e3ebe5}}
-body{margin:0;padding:28px;background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif}
-label{display:block;margin:0 0 14px}
-select,input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:9px;font:inherit}
-button{width:100%;padding:16px;border:0;border-radius:4px;background:var(--go);color:#fff;font:700 22px system-ui;cursor:pointer}
-button:disabled{opacity:.5}
+:root{--bg:#10131c;--card:#1a1f2e;--line:#2b3247;--fg:#eef1f8;--mute:#8d96ad;--acc:#2fd3b5}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;overflow:hidden;background:var(--bg);color:var(--fg);font:13px system-ui,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+nav{width:150px;padding:18px 10px;background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+nav h1{margin:0 8px 18px;font:900 22px ui-rounded,system-ui}
+nav button{text-align:left;padding:9px 12px;border-radius:8px;color:var(--mute);transition:.2s}
+nav button[aria-selected=true]{background:var(--line);color:var(--fg);box-shadow:inset 3px 0 var(--acc)}
+nav small{margin:auto 6px 0;color:var(--mute);font-size:9px}
+main{flex:1;padding:18px;min-width:0;overflow:auto}
+section{animation:rise .3s ease-out}
+h2{margin:0 0 12px;font:800 22px ui-rounded,system-ui}
+.hero{height:170px;border-radius:14px;padding:18px;position:relative;overflow:hidden;background:radial-gradient(circle at 80% 20%,#ffe9a8 0 18px,transparent 19px),linear-gradient(#24306b,#5b4a99)}
+.hero::after{content:"";position:absolute;inset:auto 0 0;height:56px;background:linear-gradient(90deg,#1f7a68 25%,#2a9c82 0 50%,#1f7a68 0 75%,#2a9c82 0) 0 0/128px,#1f7a68}
+.field{position:relative;flex:1;color:var(--mute)}
+.launch{display:flex;gap:12px;align-items:flex-end;margin-top:14px}
+.pick{width:100%;display:flex;justify-content:space-between;align-items:center;margin-top:4px;padding:9px 10px 9px 12px;border-radius:8px;background:var(--card);border:1px solid var(--line);color:var(--fg)}
+.pick b{padding:0 5px;border-radius:4px;background:#0a7aff;color:#fff;font-size:11px}
+#go{flex:1;padding:12px;border-radius:10px;background:var(--acc);color:#05241e;font:800 17px ui-rounded,system-ui;transition:transform .1s,filter .2s}
+#go:hover:enabled{filter:brightness(1.12)} #go:active:enabled{transform:scale(.97)}
+.bar{height:8px;margin-top:14px;border-radius:8px;background:var(--line);overflow:hidden;visibility:hidden}
+.busy .bar{visibility:visible}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+#status{color:var(--mute);overflow-wrap:anywhere}
+.wardrobe{display:flex;gap:14px}
+.stage{width:150px;height:300px;border-radius:14px;background:var(--card);border:1px solid var(--line);position:relative}
+.man i{position:absolute;left:53px}
+.head{top:62px;width:44px;height:44px;background:linear-gradient(#4a3226 30%,#d9a07a 0)}
+.body{top:106px;width:44px;height:64px;background:#3b6fd4;box-shadow:-18px 0 0 -0px #d9a07a00}
+.legs{top:170px;width:44px;height:66px;background:linear-gradient(90deg,#2b3247 48%,#10131c 0 52%,#2b3247 0)}
+#hat{top:42px;height:22px;width:44px}
+.items{flex:1;display:grid;grid-template-columns:repeat(2,1fr);gap:10px;align-content:start}
+.items button{height:84px;border-radius:12px;background:var(--card);border:1px solid var(--line);transition:.15s}
+.items button:hover{transform:translateY(-2px)} .items button[aria-pressed=true]{border-color:var(--acc)}
+.items i{display:block;width:44px;height:22px;margin:0 auto 8px}
+.cap{background:linear-gradient(#e8684a 70%,#a83c28 0)}
+.crown{background:#ffd45c;clip-path:polygon(0 0,25% 50%,50% 0,75% 50%,100% 0,100% 100%,0 100%)}
+.frog{background:radial-gradient(circle at 25% 30%,#111 3px,#fff 4px 6px,transparent 7px),radial-gradient(circle at 75% 30%,#111 3px,#fff 4px 6px,transparent 7px),#6fcf5a}
+.halo{background:radial-gradient(ellipse,transparent 45%,#8fe9ff 50% 68%,transparent 72%)}
+input[type=range]{width:100%;margin:14px 0;accent-color:var(--acc)}
+.menu{position:absolute;z-index:5;left:0;right:0;max-height:200px;overflow:auto;margin:4px 0 0;padding:5px;list-style:none;border-radius:10px;background:#f4f4f6ee;color:#1d1d1f;border:1px solid #0002;box-shadow:0 12px 32px #0007;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);animation:rise .15s ease-out}
+.menu li{padding:4px 8px 4px 24px;border-radius:5px;cursor:default;position:relative;font-size:13px}
+.menu li.on{background:#0a7aff;color:#fff}
+.menu li[aria-selected=true]::before{content:"✓";position:absolute;left:8px}
+.field{position:relative}
+input[type=range]{width:100%;margin:14px 0;accent-color:#0a7aff}
+[hidden]{display:none!important}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
-<label>Версия игры<select id="ver"></select></label>
-<label>Путь к Java<input id="java" value="java"></label>
-<label>Память, ГБ<input id="mem" type="number" min="1" max="32" value="4"></label>
-<button id="go" disabled>Играть в демо</button>
+<nav role="tablist"><h1>D4N3</h1>
+<button role="tab" aria-selected="true" data-tab="play">Игра</button>
+<button role="tab" aria-selected="false" data-tab="wear">Гардероб</button>
+<button role="tab" aria-selected="false" data-tab="settings">Настройки</button>
+<small>Неофициальный продукт. Не связан с Mojang и Microsoft.</small></nav>
+<main id="box">
+<section id="play">
+<div class="hero"><h2>Новое приключение</h2>Выберите версию и заходите в игру</div>
+<div class="launch">
+<div class="field">Версия игры
+<button class="pick" id="ver" aria-haspopup="listbox" aria-expanded="false" disabled><span id="cur">Загрузка…</span><b>⌃⌄</b></button>
+<ul class="menu" id="menu" role="listbox" tabindex="-1" hidden></ul></div>
+<button id="go" disabled>Играть в демо</button></div>
+<div class="bar"><i id="fill"></i></div>
 <p id="status" role="status">Загружаю список версий…</p>
+</section>
+<section id="wear" hidden><h2>Гардероб</h2>
+<div class="wardrobe"><div class="stage man"><i id="hat"></i><i class="head"></i><i class="body"></i><i class="legs"></i></div>
+<div class="items">
+<button data-hat="cap"><i class="cap"></i>Кепка</button><button data-hat="crown"><i class="crown"></i>Корона</button>
+<button data-hat="frog"><i class="frog"></i>Лягушка</button><button data-hat="halo"><i class="halo"></i>Нимб</button></div></div>
+<p>Пока это только примерка в лаунчере: в игре предметы не отображаются.</p></section>
+<section id="settings" hidden><h2>Настройки</h2>
+<label for="mem">Память для игры: <strong id="memv"></strong></label>
+<input id="mem" type="range" min="1" max="16" value="4">
+<p>Для обычной игры хватает 4 ГБ. Больше нужно для крупных сборок модов.</p></section>
+</main>
 <script>
-const {invoke}=window.__TAURI__.core, $=id=>document.getElementById(id);
+const {invoke}=window.__TAURI__.core, {listen}=window.__TAURI__.event, $=id=>document.getElementById(id);
 const say=t=>$('status').textContent=t;
-window.__TAURI__.event.listen('status',e=>say(e.payload));
+listen('status',e=>say(e.payload));
+listen('progress',e=>$('fill').style.width=e.payload+'%');
+let version='', items=[], at=0;
+const menu=$('menu'), ver=$('ver');
+const mark=i=>{at=Math.max(0,Math.min(items.length-1,i));items.forEach((li,n)=>li.classList.toggle('on',n===at));items[at].scrollIntoView({block:'nearest'})};
+const open=()=>{menu.hidden=false;ver.setAttribute('aria-expanded','true');menu.focus();mark(items.findIndex(li=>li.textContent===version))};
+const close=()=>{menu.hidden=true;ver.setAttribute('aria-expanded','false')};
+const choose=i=>{version=items[i].textContent;$('cur').textContent=version;items.forEach((li,n)=>li.setAttribute('aria-selected',n===i))};
+ver.onclick=()=>menu.hidden?open():close();
+menu.onkeydown=e=>{
+  if(e.key==='ArrowDown')mark(at+1); else if(e.key==='ArrowUp')mark(at-1);
+  else if(e.key==='Enter'){choose(at);close();ver.focus()} else if(e.key==='Escape'){close();ver.focus()}
+  else return;
+  e.preventDefault();
+};
+document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target)&&!ver.contains(e.target))close()});
+
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
+  close();
+  document.querySelectorAll('[data-tab]').forEach(x=>{x.setAttribute('aria-selected',x===b);$(x.dataset.tab).hidden=x!==b});
+});
+
+const showMem=()=>$('memv').textContent=$('mem').value+' ГБ';
+try{$('mem').value=localStorage.getItem('mem')||4}catch{}
+$('mem').oninput=()=>{showMem();try{localStorage.setItem('mem',$('mem').value)}catch{}};
+showMem();
+
 invoke('versions').then(list=>{
-  list.forEach(v=>$('ver').add(new Option(v,v)));
-  $('go').disabled=false; say('Выберите версию');
+  items=list.map((v,i)=>{
+    const li=document.createElement('li');li.textContent=v;li.setAttribute('role','option');
+    li.onpointerenter=()=>mark(i);li.onclick=()=>{choose(i);close()};
+    menu.append(li);return li;
+  });
+  choose(0);ver.disabled=false;$('go').disabled=false;say('Выберите версию');
 }).catch(e=>say('Список версий не загрузился. Проверьте интернет и перезапустите. '+e));
 $('go').onclick=async()=>{
-  $('go').disabled=true;
-  try{say(await invoke('play',{version:$('ver').value,java:$('java').value,memory:Number($('mem').value)||4}))}
+  close(); $('go').disabled=ver.disabled=true; $('fill').style.width='0'; $('box').classList.add('busy');
+  try{say(await invoke('play',{version,memory:Number($('mem').value)}))}
   catch(e){say(e)}
-  $('go').disabled=false;
+  $('go').disabled=ver.disabled=false; $('box').classList.remove('busy');
 };
+const wear=name=>{$('hat').className=name||'';document.querySelectorAll('[data-hat]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.hat===name));try{localStorage.setItem('hat',name)}catch{}};
+document.querySelectorAll('[data-hat]').forEach(b=>b.onclick=()=>wear($('hat').className===b.dataset.hat?'':b.dataset.hat));
+try{wear(localStorage.getItem('hat')||'')}catch{}
 </script>
 </html>
