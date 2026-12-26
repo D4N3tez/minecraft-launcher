@@ -6,6 +6,7 @@ use std::{fs, path::{Path, PathBuf}, process::Command};
 use tauri::Emitter;
 
 const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+const RUNTIMES: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 type R<T> = Result<T, String>;
 fn e<E: std::fmt::Display>(x: E) -> String { x.to_string() }
 fn s(v: &Value) -> &str { v.as_str().unwrap_or("") }
@@ -58,8 +59,49 @@ async fn versions() -> R<Vec<String>> {
     Ok(out)
 }
 
+/// Скачивает официальную Java от Mojang под нужную версию игры и возвращает путь к ней.
+async fn ensure_java(c: &reqwest::Client, root: &Path, component: &str) -> R<PathBuf> {
+    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "mac-os-arm64",
+        ("macos", _) => "mac-os",
+        ("windows", "aarch64") => "windows-arm64",
+        ("windows", _) => "windows-x64",
+        _ => "linux",
+    };
+    let all = json(c, RUNTIMES).await?;
+    let url = all[platform][component][0]["manifest"]["url"].as_str()
+        .ok_or_else(|| format!("Для этой системы нет Java «{component}»"))?.to_string();
+    let manifest = json(c, &url).await?;
+    let list = manifest["files"].as_object().ok_or("Пустой список файлов Java")?;
+    let dir = root.join("runtime").join(format!("{component}-{platform}"));
+
+    let jobs: Vec<_> = list.iter().filter(|(_, f)| f["type"] == "file").map(|(name, f)| {
+        let raw = &f["downloads"]["raw"];
+        (s(&raw["url"]).to_string(), dir.join(name), s(&raw["sha1"]).to_string())
+    }).collect();
+    stream::iter(jobs).map(|(u, p, h)| download(c, u, p, h)).buffer_unordered(16).try_collect::<Vec<_>>().await?;
+
+    #[cfg(unix)]
+    for (name, f) in list {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let path = dir.join(name);
+        if f["executable"] == true {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).map_err(e)?;
+        } else if f["type"] == "link" && fs::symlink_metadata(&path).is_err() {
+            fs::create_dir_all(path.parent().ok_or("Неверный путь")?).map_err(e)?;
+            symlink(s(&f["target"]), &path).map_err(e)?;
+        }
+    }
+
+    Ok(dir.join(match std::env::consts::OS {
+        "macos" => "jre.bundle/Contents/Home/bin/java",
+        "windows" => "bin/javaw.exe",
+        _ => "bin/java",
+    }))
+}
+
 #[tauri::command]
-async fn play(app: tauri::AppHandle, version: String, java: String, memory: u32) -> R<String> {
+async fn play(app: tauri::AppHandle, version: String, memory: u32) -> R<String> {
     if os() == "linux" && std::env::consts::ARCH != "x86_64" { return Err("Linux на ARM пока не поддерживается".into()); }
     let say = |t: &str| { let _ = app.emit("status", t); };
     let c = reqwest::Client::new();
@@ -99,8 +141,17 @@ async fn play(app: tauri::AppHandle, version: String, java: String, memory: u32)
         files.push((format!("https://resources.download.minecraft.net/{pre}/{h}"), assets.join("objects").join(pre).join(h), h.into()));
     }
 
-    say(&format!("Проверяю и скачиваю файлы: {}…", files.len()));
-    stream::iter(files).map(|(u, p, h)| download(&c, u, p, h)).buffer_unordered(16).try_collect::<Vec<_>>().await?;
+    say("Проверяю и скачиваю файлы игры…");
+    let total = files.len();
+    let mut done = 0;
+    let mut work = stream::iter(files).map(|(u, p, h)| download(&c, u, p, h)).buffer_unordered(16);
+    while work.try_next().await?.is_some() {
+        done += 1;
+        if done % 25 == 0 || done == total { let _ = app.emit("progress", done * 100 / total); }
+    }
+    say("Готовлю Java…");
+    let component = v["javaVersion"]["component"].as_str().unwrap_or("java-runtime-gamma");
+    let java = ensure_java(&c, root, component).await?;
 
     let text = |p: &Path| p.to_string_lossy().into_owned();
     let vars = [
@@ -128,7 +179,6 @@ async fn play(app: tauri::AppHandle, version: String, java: String, memory: u32)
         out
     };
 
-    let need = v["javaVersion"]["majorVersion"].as_u64().unwrap_or(17);
     let log = fs::File::create(game.join("launcher.log")).map_err(e)?;
     let mut child = Command::new(&java)
         .current_dir(&game)
@@ -139,12 +189,12 @@ async fn play(app: tauri::AppHandle, version: String, java: String, memory: u32)
         .stdout(log.try_clone().map_err(e)?)
         .stderr(log)
         .spawn()
-        .map_err(|x| format!("Не удалось запустить Java (нужна Java {need}): {x}"))?;
+        .map_err(|x| format!("Не удалось запустить Java: {x}"))?;
 
     say("Запускаю игру…");
     std::thread::sleep(std::time::Duration::from_secs(5));
     if let Some(code) = child.try_wait().map_err(e)? {
-        return Err(format!("Игра закрылась ({code}). Нужна Java {need}. Подробности: {}", text(&game.join("launcher.log"))));
+        return Err(format!("Игра закрылась ({code}). Подробности: {}", text(&game.join("launcher.log"))));
     }
     Ok("Игра запущена".into())
 }
