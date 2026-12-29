@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod auth;
 use futures::{stream, StreamExt, TryStreamExt};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
@@ -30,13 +31,13 @@ fn os() -> &'static str {
 }
 
 /// Правила Mojang: действует последнее подходящее. Из «фич» включаем только демо.
-fn allowed(rules: &Value) -> bool {
+fn allowed(rules: &Value, demo: bool) -> bool {
     let Some(list) = rules.as_array() else { return true };
     let mut result = false;
     for r in list {
         let os_ok = r["os"]["name"].as_str().map_or(true, |n| n == os());
         let arch_ok = r["os"]["arch"].as_str().map_or(true, |a| a == std::env::consts::ARCH);
-        let feat_ok = r["features"].as_object().map_or(true, |f| f.keys().all(|k| k == "is_demo_user"));
+        let feat_ok = r["features"].as_object().map_or(true, |f| f.keys().all(|k| demo && k == "is_demo_user"));
         if os_ok && arch_ok && feat_ok { result = r["action"] == "allow"; }
     }
     result
@@ -101,7 +102,7 @@ async fn ensure_java(c: &reqwest::Client, root: &Path, component: &str) -> R<Pat
 }
 
 #[tauri::command]
-async fn play(app: tauri::AppHandle, version: String, memory: u32) -> R<String> {
+async fn play(app: tauri::AppHandle, version: String, memory: u32, account: Option<String>) -> R<String> {
     if os() == "linux" && std::env::consts::ARCH != "x86_64" { return Err("Linux на ARM пока не поддерживается".into()); }
     let say = |t: &str| { let _ = app.emit("status", t); };
     let c = reqwest::Client::new();
@@ -112,6 +113,12 @@ async fn play(app: tauri::AppHandle, version: String, memory: u32) -> R<String> 
     let natives = game.join("natives");
     fs::create_dir_all(&natives).map_err(e)?;
 
+    let session = match &account {
+        Some(id) => { say("Проверяю аккаунт…"); Some(auth::session(&c, id).await?) }
+        None => None,
+    };
+    let demo = session.is_none();
+    let (name, uuid, token) = session.map_or(("Player".into(), "0".repeat(32), "0".into()), |x| (x.name, x.uuid, x.token));
     say("Читаю описание версии…");
     let m = json(&c, MANIFEST).await?;
     let entry = m["versions"].as_array().and_then(|a| a.iter().find(|v| s(&v["id"]) == version)).ok_or("Версия не найдена")?;
@@ -122,7 +129,7 @@ async fn play(app: tauri::AppHandle, version: String, memory: u32) -> R<String> 
     let mut cp = vec![];
     for l in v["libraries"].as_array().ok_or("Нет библиотек")? {
         let a = &l["downloads"]["artifact"];
-        if a.is_null() || !allowed(&l["rules"]) || !natives_match(s(&l["name"])) { continue; }
+        if a.is_null() || !allowed(&l["rules"], false) || !natives_match(s(&l["name"])) { continue; }
         let p = libs.join(s(&a["path"]));
         cp.push(p.to_string_lossy().into_owned());
         add(a, p);
@@ -155,10 +162,10 @@ async fn play(app: tauri::AppHandle, version: String, memory: u32) -> R<String> 
 
     let text = |p: &Path| p.to_string_lossy().into_owned();
     let vars = [
-        ("auth_player_name", "Player".to_string()), ("version_name", version.clone()),
+        ("auth_player_name", name), ("version_name", version.clone()),
         ("game_directory", text(&game)), ("assets_root", text(&assets)),
-        ("assets_index_name", s(&idx["id"]).into()), ("auth_uuid", "0".repeat(32)),
-        ("auth_access_token", "0".into()), ("clientid", "0".into()), ("auth_xuid", "0".into()),
+        ("assets_index_name", s(&idx["id"]).into()), ("auth_uuid", uuid),
+        ("auth_access_token", token), ("clientid", "0".into()), ("auth_xuid", "0".into()),
         ("user_type", "msa".into()), ("version_type", "release".into()),
         ("natives_directory", text(&natives)), ("launcher_name", "launcher".into()),
         ("launcher_version", "0.1".into()),
@@ -169,7 +176,7 @@ async fn play(app: tauri::AppHandle, version: String, memory: u32) -> R<String> 
         let mut out = vec![];
         for a in list.as_array().into_iter().flatten() {
             if let Some(x) = a.as_str() { out.push(fill(x)); }
-            else if allowed(&a["rules"]) {
+            else if allowed(&a["rules"], demo) {
                 match &a["value"] {
                     Value::Array(xs) => out.extend(xs.iter().map(|x| fill(s(x)))),
                     x => out.push(fill(s(x))),
@@ -201,7 +208,7 @@ async fn play(app: tauri::AppHandle, version: String, memory: u32) -> R<String> 
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![versions, play])
+        .invoke_handler(tauri::generate_handler![versions, play, auth::accounts, auth::remove_account, auth::login_start, auth::login_finish])
         .run(tauri::generate_context!())
         .expect("не удалось открыть окно");
 }

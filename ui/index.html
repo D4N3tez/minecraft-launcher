@@ -55,6 +55,7 @@ input[type=range]{width:100%;margin:14px 0;accent-color:#0a7aff}
 </style>
 <nav role="tablist"><h1>D4N3</h1>
 <button role="tab" aria-selected="true" data-tab="play">Игра</button>
+<button role="tab" aria-selected="false" data-tab="acc">Аккаунты</button>
 <button role="tab" aria-selected="false" data-tab="wear">Гардероб</button>
 <button role="tab" aria-selected="false" data-tab="settings">Настройки</button>
 <small>Неофициальный продукт. Не связан с Mojang и Microsoft.</small></nav>
@@ -69,6 +70,12 @@ input[type=range]{width:100%;margin:14px 0;accent-color:#0a7aff}
 <div class="bar"><i id="fill"></i></div>
 <p id="status" role="status">Загружаю список версий…</p>
 </section>
+<section id="acc" hidden><h2>Аккаунты</h2>
+<div id="list"></div>
+<button class="pick" id="add">Войти через Microsoft</button>
+<div id="codebox" hidden><p>Вручную наберите в браузере <b>microsoft.com/link</b> и введите код:</p>
+<h2 id="code" style="user-select:all;letter-spacing:3px"></h2><button class="pick" id="copy">Скопировать код</button></div>
+<p id="accmsg" role="status"></p></section>
 <section id="wear" hidden><h2>Гардероб</h2>
 <div class="wardrobe"><div class="stage man"><i id="hat"></i><i class="head"></i><i class="body"></i><i class="legs"></i></div>
 <div class="items">
@@ -120,12 +127,39 @@ invoke('versions').then(list=>{
 }).catch(e=>say('Список версий не загрузился. Проверьте интернет и перезапустите. '+e));
 $('go').onclick=async()=>{
   close(); $('go').disabled=ver.disabled=true; $('fill').style.width='0'; $('box').classList.add('busy');
-  try{say(await invoke('play',{version,memory:Number($('mem').value)}))}
+  try{say(await invoke('play',{version,memory:Number($('mem').value),account}))}
   catch(e){say(e)}
   $('go').disabled=ver.disabled=false; $('box').classList.remove('busy');
 };
 const wear=name=>{$('hat').className=name||'';document.querySelectorAll('[data-hat]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.hat===name));try{localStorage.setItem('hat',name)}catch{}};
 document.querySelectorAll('[data-hat]').forEach(b=>b.onclick=()=>wear($('hat').className===b.dataset.hat?'':b.dataset.hat));
 try{wear(localStorage.getItem('hat')||'')}catch{}
+let account=null;
+async function showAccounts(pick){
+  const list=await invoke('accounts');
+  let saved=pick; try{saved=saved||localStorage.getItem('acc')}catch{}
+  account=(list.find(a=>a.uuid===saved)||list[0]||{}).uuid||null;
+  try{localStorage.setItem('acc',account||'')}catch{}
+  $('list').replaceChildren(...list.map(a=>{
+    const row=document.createElement('div'); row.style.cssText='display:flex;gap:8px;margin-bottom:8px';
+    const use=document.createElement('button'); use.className='pick'; use.textContent=(a.uuid===account?'✓ ':'')+a.name; use.onclick=()=>showAccounts(a.uuid);
+    const del=document.createElement('button'); del.textContent='Выйти'; del.onclick=async()=>{try{await invoke('remove_account',{uuid:a.uuid});await showAccounts()}catch(e){$('accmsg').textContent=e}};
+    row.append(use,del); return row;
+  }));
+  const me=list.find(a=>a.uuid===account);
+  $('go').textContent=me?'Играть: '+me.name:'Играть в демо';
+}
+$('add').onclick=async()=>{
+  $('add').disabled=true; $('accmsg').textContent='';
+  try{
+    const d=await invoke('login_start');
+    $('code').textContent=d.user_code; $('codebox').hidden=false; $('accmsg').textContent='Жду входа…';
+    const id=await invoke('login_finish',{deviceCode:d.device_code,interval:d.interval,expires:d.expires_in});
+    await showAccounts(id); $('accmsg').textContent='Вход выполнен';
+  }catch(e){$('accmsg').textContent=e}
+  $('codebox').hidden=true; $('add').disabled=false;
+};
+$('copy').onclick=()=>navigator.clipboard.writeText($('code').textContent);
+showAccounts();
 </script>
 </html>
