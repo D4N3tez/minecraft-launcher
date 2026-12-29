@@ -81,8 +81,10 @@ input[type=range]{width:100%;margin:14px 0;accent-color:#0a7aff}
 <section id="shop" hidden><h2>Каталог</h2>
 <div class="launch" style="margin:0"><select class="pick" id="kind" style="width:auto"><option value="mod">Моды</option><option value="resourcepack">Текстуры</option><option value="shader">Шейдеры</option></select>
 <input class="pick" id="q" placeholder="Поиск на Modrinth" style="flex:1"><button class="pick" id="find" style="width:auto">Найти</button></div>
-<p id="shopmsg" role="status">Версия и загрузчик берутся с вкладки «Игра». Для шейдеров: Fabric и мод Iris, или OptiFine.</p>
+<div class="launch" style="margin:8px 0 0"><label class="field">Версия<select class="pick" id="sver"></select></label><label class="field">Загрузчик<select class="pick" id="sloader"><option value="fabric">Fabric</option><option value="forge">Forge</option></select></label></div>
+<p id="shopmsg" role="status">Для шейдеров: Fabric и мод Iris, или OptiFine.</p>
 <div id="hits"></div>
+<button class="pick" id="more" hidden>Показать ещё</button>
 <button class="pick" id="folder">Открыть папку сборки</button>
 <p>OptiFine: скачайте .jar с optifine.net, выберите Forge и положите файл в папку mods.</p></section>
 <section id="wear" hidden><h2>Гардероб</h2>
@@ -173,27 +175,45 @@ showAccounts();
 const target=()=>({version,loader:$('loader').value});
 const note=m=>$('shopmsg').textContent=m;
 $('folder').onclick=()=>invoke('open_folder',target()).catch(note);
-$('find').onclick=async()=>{
-  const kind=$('kind').value, t=target();
-  if(kind==='mod'&&t.loader==='vanilla')return note('Для модов выберите Forge или Fabric на вкладке «Игра».');
-  note('Ищу…'); $('hits').replaceChildren();
+let offset=0, request=0;
+function card(h,kind,t){
+  const row=document.createElement('div'); row.style.cssText='display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)';
+  const icon=document.createElement('img'); icon.width=icon.height=44; icon.alt=''; icon.loading='lazy'; icon.style.cssText='border-radius:8px;background:var(--line)';
+  if(h.icon_url)icon.src=h.icon_url;
+  const info=document.createElement('div'); info.style.cssText='flex:1;min-width:0';
+  const name=document.createElement('b'); name.textContent=h.title;
+  const text=document.createElement('div'); text.textContent=h.description; text.style.color='var(--mute)';
+  const count=document.createElement('small'); count.textContent='⬇ '+Number(h.downloads).toLocaleString('ru'); count.style.color='var(--acc)';
+  info.append(name,text,count);
+  const btn=document.createElement('button'); btn.className='pick'; btn.style.width='auto'; btn.textContent='Установить';
+  btn.onclick=async()=>{btn.disabled=true; btn.textContent='Качаю…';
+    try{await invoke('install',{id:h.project_id,kind,...t}); btn.textContent='✓ Готово'}
+    catch(e){btn.disabled=false; btn.textContent='Установить'; note(e)}};
+  row.append(icon,info,btn); return row;
+}
+async function load(append){
+  if(!version)return;
+  const kind=$('kind').value, t={version,loader:$('loader').value}, mine=++request;
+  if(!append){offset=0; $('hits').replaceChildren()}
+  $('more').hidden=true; note('Загружаю…');
   try{
-    const list=await invoke('search',{query:$('q').value,kind,...t});
-    note(list.length?`Для ${t.version} (${t.loader})`:'Ничего не найдено');
-    $('hits').replaceChildren(...list.map(h=>{
-      const row=document.createElement('div'); row.style.cssText='display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)';
-      const info=document.createElement('div'); info.style.flex='1';
-      const name=document.createElement('b'); name.textContent=h.title;
-      const text=document.createElement('div'); text.textContent=h.description; text.style.color='var(--mute)';
-      info.append(name,text);
-      const btn=document.createElement('button'); btn.className='pick'; btn.style.width='auto'; btn.textContent='Установить';
-      btn.onclick=async()=>{btn.disabled=true; btn.textContent='…';
-        try{await invoke('install',{id:h.project_id,kind,...t}); btn.textContent='✓ Готово'}
-        catch(e){btn.disabled=false; btn.textContent='Установить'; note(e)}};
-      row.append(info,btn); return row;
-    }));
-  }catch(e){note(e)}
-};
+    const list=await invoke('search',{query:$('q').value.trim(),kind,offset,...t});
+    if(mine!==request)return;
+    offset+=list.length; $('hits').append(...list.map(h=>card(h,kind,t))); $('more').hidden=list.length<20;
+    const where=t.version+(kind==='mod'?', '+t.loader:'');
+    note(offset?'Для '+where:'Для '+where+' ничего нет. Попробуйте другую версию или загрузчик.');
+  }catch(e){if(mine===request)note('Не удалось загрузить: '+e)}
+}
+function openShop(){
+  if($('sver').options.length!==items.length)$('sver').replaceChildren(...items.map(li=>new Option(li.textContent)));
+  if($('loader').value==='vanilla')$('loader').value='fabric';
+  $('sver').value=version; $('sloader').value=$('loader').value; load();
+}
+document.querySelector('[data-tab=shop]').addEventListener('click',openShop);
+$('sver').onchange=()=>{choose($('sver').selectedIndex); load()};
+$('sloader').onchange=()=>{$('loader').value=$('sloader').value; load()};
+$('kind').onchange=$('find').onclick=()=>load();
+$('more').onclick=()=>load(true);
 $('q').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
 </script>
 </html>

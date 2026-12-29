@@ -61,12 +61,14 @@ pub async fn prepare(c: &reqwest::Client, version: &str, loader: &str, java: &Pa
 }
 
 #[tauri::command]
-pub async fn search(query: String, kind: String, version: String, loader: String) -> R<Value> {
+pub async fn search(query: String, kind: String, version: String, loader: String, offset: u32) -> R<Value> {
     let mut facets = vec![vec![format!("project_type:{kind}")], vec![format!("versions:{version}")]];
     if kind == "mod" { facets.push(vec![format!("categories:{loader}")]); }
     let facets = serde_json::to_string(&facets).map_err(e)?;
+    let index = if query.is_empty() { "downloads" } else { "relevance" };
+    let offset = offset.to_string();
     let r: Value = client()?.get(format!("{API}/search"))
-        .query(&[("query", query.as_str()), ("facets", facets.as_str()), ("limit", "20")])
+        .query(&[("query", query.as_str()), ("facets", facets.as_str()), ("limit", "20"), ("index", index), ("offset", offset.as_str())])
         .send().await.map_err(e)?.error_for_status().map_err(e)?.json().await.map_err(e)?;
     Ok(r["hits"].clone())
 }
