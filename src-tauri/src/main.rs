@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod auth;
+mod cosmetics;
 mod mods;
 use futures::{stream, StreamExt, TryStreamExt};
 use serde_json::Value;
@@ -235,7 +236,7 @@ async fn play(app: tauri::AppHandle, version: String, memory: u32, account: Opti
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![versions, play, auth::accounts, auth::remove_account, auth::login_start, auth::login_finish, mods::search, mods::install, mods::open_folder])
+        .invoke_handler(tauri::generate_handler![versions, play, auth::accounts, auth::remove_account, auth::login_start, auth::login_finish, mods::search, mods::install, mods::open_folder, cosmetics::profile, cosmetics::lookup, cosmetics::set_skin, cosmetics::set_cape])
         .run(tauri::generate_context!())
         .expect("не удалось открыть окно");
 }

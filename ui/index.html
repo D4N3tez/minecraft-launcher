@@ -88,11 +88,15 @@ input[type=range]{width:100%;margin:14px 0;accent-color:#0a7aff}
 <button class="pick" id="folder">Открыть папку сборки</button>
 <p>OptiFine: скачайте .jar с optifine.net, выберите Forge и положите файл в папку mods.</p></section>
 <section id="wear" hidden><h2>Гардероб</h2>
-<div class="wardrobe"><div class="stage man"><i id="hat"></i><i class="head"></i><i class="body"></i><i class="legs"></i></div>
-<div class="items">
-<button data-hat="cap"><i class="cap"></i>Кепка</button><button data-hat="crown"><i class="crown"></i>Корона</button>
-<button data-hat="frog"><i class="frog"></i>Лягушка</button><button data-hat="halo"><i class="halo"></i>Нимб</button></div></div>
-<p>Пока это только примерка в лаунчере: в игре предметы не отображаются.</p></section>
+<div class="wardrobe"><div class="stage" style="display:flex;align-items:center;justify-content:center;gap:10px;width:190px;flex:none">
+<canvas id="skin" width="16" height="32" style="width:112px;image-rendering:pixelated"></canvas><canvas id="cape" width="10" height="16" style="width:45px;image-rendering:pixelated"></canvas></div>
+<div style="flex:1;min-width:0">
+<label class="field">Ник игрока или ссылка на .png<input class="pick" id="src" placeholder="Например, jeb_"></label>
+<div class="launch" style="margin:8px 0"><select class="pick" id="variant"><option value="classic">Обычные руки</option><option value="slim">Тонкие руки</option></select><button class="pick" id="show">Показать</button></div>
+<button class="pick" id="wearit" disabled>Надеть этот скин</button>
+<p id="wmsg" role="status"></p>
+<b>Мои плащи</b><div id="capes" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+<p>Можно выбрать только плащи, которые уже есть на аккаунте.</p></div></div></section>
 <section id="settings" hidden><h2>Настройки</h2>
 <label for="mem">Память для игры: <strong id="memv"></strong></label>
 <input id="mem" type="range" min="1" max="16" value="4">
@@ -142,78 +146,65 @@ $('go').onclick=async()=>{
   catch(e){say(e)}
   $('go').disabled=ver.disabled=false; $('box').classList.remove('busy');
 };
-const wear=name=>{$('hat').className=name||'';document.querySelectorAll('[data-hat]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.hat===name));try{localStorage.setItem('hat',name)}catch{}};
-document.querySelectorAll('[data-hat]').forEach(b=>b.onclick=()=>wear($('hat').className===b.dataset.hat?'':b.dataset.hat));
-try{wear(localStorage.getItem('hat')||'')}catch{}
-let account=null;
-async function showAccounts(pick){
-  const list=await invoke('accounts');
-  let saved=pick; try{saved=saved||localStorage.getItem('acc')}catch{}
-  account=(list.find(a=>a.uuid===saved)||list[0]||{}).uuid||null;
-  try{localStorage.setItem('acc',account||'')}catch{}
-  $('list').replaceChildren(...list.map(a=>{
-    const row=document.createElement('div'); row.style.cssText='display:flex;gap:8px;margin-bottom:8px';
-    const use=document.createElement('button'); use.className='pick'; use.textContent=(a.uuid===account?'✓ ':'')+a.name; use.onclick=()=>showAccounts(a.uuid);
-    const del=document.createElement('button'); del.textContent='Выйти'; del.onclick=async()=>{try{await invoke('remove_account',{uuid:a.uuid});await showAccounts()}catch(e){$('accmsg').textContent=e}};
-    row.append(use,del); return row;
-  }));
-  const me=list.find(a=>a.uuid===account);
-  $('go').textContent=me?'Играть: '+me.name:'Играть в демо';
+let skinUrl='';
+const wnote=m=>$('wmsg').textContent=m;
+const secure=u=>u.replace(/^http:/,'https:');
+function draw(id,url,parts){
+  const c=$(id), g=c.getContext('2d'); g.clearRect(0,0,c.width,c.height);
+  if(!url)return;
+  const img=new Image();
+  img.onload=()=>parts(img).forEach(([sx,sy,w,h,x,y])=>g.drawImage(img,sx,sy,w,h,x,y,w,h));
+  img.onerror=()=>wnote('Не удалось открыть картинку');
+  img.src=url;
 }
-$('add').onclick=async()=>{
-  $('add').disabled=true; $('accmsg').textContent='';
+function preview(url,variant){
+  skinUrl=url; $('variant').value=variant; $('wearit').disabled=!url;
+  const a=variant==='slim'?3:4;
+  draw('skin',url,img=>{
+    const list=[[8,8,8,8,4,0],[40,8,8,8,4,0],[20,20,8,12,4,8],[44,20,a,12,4-a,8],[4,20,4,12,4,20]];
+    // Старые скины 64×32 не имеют отдельной левой стороны.
+    list.push(...(img.height>=64?[[36,52,a,12,12,8],[20,52,4,12,8,20]]:[[44,20,a,12,12,8],[4,20,4,12,8,20]]));
+    return list;
+  });
+}
+const capeArt=url=>draw('cape',url,()=>[[1,1,10,16,0,0]]);
+async function openWear(){
+  $('capes').replaceChildren(); capeArt('');
+  if(!account)return wnote('Сначала войдите в аккаунт на вкладке «Аккаунты».');
+  wnote('Загружаю профиль…');
   try{
-    const d=await invoke('login_start');
-    $('code').textContent=d.user_code; $('codebox').hidden=false; $('accmsg').textContent='Жду входа…';
-    const id=await invoke('login_finish',{deviceCode:d.device_code,interval:d.interval,expires:d.expires_in});
-    await showAccounts(id); $('accmsg').textContent='Вход выполнен';
-  }catch(e){$('accmsg').textContent=e}
-  $('codebox').hidden=true; $('add').disabled=false;
+    const p=await invoke('profile',{account});
+    const skin=p.skins.find(s=>s.state==='ACTIVE');
+    if(skin)preview(secure(skin.url),skin.variant.toLowerCase());
+    const active=p.capes.find(c=>c.state==='ACTIVE');
+    capeArt(active?secure(active.url):'');
+    const button=(label,id,on)=>{
+      const b=document.createElement('button'); b.className='pick'; b.style.width='auto'; b.textContent=(on?'✓ ':'')+label;
+      b.onclick=async()=>{wnote('Меняю плащ…'); try{await invoke('set_cape',{account,id}); await openWear()}catch(e){wnote(e)}};
+      return b;
+    };
+    $('capes').replaceChildren(button('Без плаща',null,!active),...p.capes.map(c=>button(c.alias,c.id,c.state==='ACTIVE')));
+    wnote('Аккаунт: '+p.name);
+  }catch(e){wnote(e)}
+}
+document.querySelector('[data-tab=wear]').addEventListener('click',openWear);
+$('show').onclick=async()=>{
+  const v=$('src').value.trim();
+  if(/^https:\/\//.test(v)){preview(v,$('variant').value); return wnote('Предпросмотр по ссылке')}
+  wnote('Ищу игрока…');
+  try{
+    const skin=JSON.parse(atob(await invoke('lookup',{name:v}))).textures.SKIN;
+    if(!skin)return wnote('У этого игрока стандартный скин');
+    preview(secure(skin.url),skin.metadata?.model==='slim'?'slim':'classic'); wnote('Скин игрока '+v);
+  }catch(e){wnote(e)}
 };
-$('copy').onclick=()=>navigator.clipboard.writeText($('code').textContent);
-showAccounts();
-const target=()=>({version,loader:$('loader').value});
-const note=m=>$('shopmsg').textContent=m;
-$('folder').onclick=()=>invoke('open_folder',target()).catch(note);
-let offset=0, request=0;
-function card(h,kind,t){
-  const row=document.createElement('div'); row.style.cssText='display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)';
-  const icon=document.createElement('img'); icon.width=icon.height=44; icon.alt=''; icon.loading='lazy'; icon.style.cssText='border-radius:8px;background:var(--line)';
-  if(h.icon_url)icon.src=h.icon_url;
-  const info=document.createElement('div'); info.style.cssText='flex:1;min-width:0';
-  const name=document.createElement('b'); name.textContent=h.title;
-  const text=document.createElement('div'); text.textContent=h.description; text.style.color='var(--mute)';
-  const count=document.createElement('small'); count.textContent='⬇ '+Number(h.downloads).toLocaleString('ru'); count.style.color='var(--acc)';
-  info.append(name,text,count);
-  const btn=document.createElement('button'); btn.className='pick'; btn.style.width='auto'; btn.textContent='Установить';
-  btn.onclick=async()=>{btn.disabled=true; btn.textContent='Качаю…';
-    try{await invoke('install',{id:h.project_id,kind,...t}); btn.textContent='✓ Готово'}
-    catch(e){btn.disabled=false; btn.textContent='Установить'; note(e)}};
-  row.append(icon,info,btn); return row;
-}
-async function load(append){
-  if(!version)return;
-  const kind=$('kind').value, t={version,loader:$('loader').value}, mine=++request;
-  if(!append){offset=0; $('hits').replaceChildren()}
-  $('more').hidden=true; note('Загружаю…');
-  try{
-    const list=await invoke('search',{query:$('q').value.trim(),kind,offset,...t});
-    if(mine!==request)return;
-    offset+=list.length; $('hits').append(...list.map(h=>card(h,kind,t))); $('more').hidden=list.length<20;
-    const where=t.version+(kind==='mod'?', '+t.loader:'');
-    note(offset?'Для '+where:'Для '+where+' ничего нет. Попробуйте другую версию или загрузчик.');
-  }catch(e){if(mine===request)note('Не удалось загрузить: '+e)}
-}
-function openShop(){
-  if($('sver').options.length!==items.length)$('sver').replaceChildren(...items.map(li=>new Option(li.textContent)));
-  if($('loader').value==='vanilla')$('loader').value='fabric';
-  $('sver').value=version; $('sloader').value=$('loader').value; load();
-}
-document.querySelector('[data-tab=shop]').addEventListener('click',openShop);
-$('sver').onchange=()=>{choose($('sver').selectedIndex); load()};
-$('sloader').onchange=()=>{$('loader').value=$('sloader').value; load()};
-$('kind').onchange=$('find').onclick=()=>load();
-$('more').onclick=()=>load(true);
-$('q').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
+$('variant').onchange=()=>preview(skinUrl,$('variant').value);
+$('wearit').onclick=async()=>{
+  if(!account)return wnote('Сначала войдите в аккаунт.');
+  $('wearit').disabled=true; wnote('Надеваю…');
+  try{await invoke('set_skin',{account,url:skinUrl,variant:$('variant').value}); wnote('Готово. Скин появится при следующем входе в игру.')}
+  catch(e){wnote(e)}
+  $('wearit').disabled=false;
+};
 </script>
 </html>
