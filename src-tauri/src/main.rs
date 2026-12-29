@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod auth;
+mod mods;
 use futures::{stream, StreamExt, TryStreamExt};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
@@ -102,14 +103,14 @@ async fn ensure_java(c: &reqwest::Client, root: &Path, component: &str) -> R<Pat
 }
 
 #[tauri::command]
-async fn play(app: tauri::AppHandle, version: String, memory: u32, account: Option<String>) -> R<String> {
+async fn play(app: tauri::AppHandle, version: String, memory: u32, account: Option<String>, loader: String) -> R<String> {
     if os() == "linux" && std::env::consts::ARCH != "x86_64" { return Err("Linux на ARM пока не поддерживается".into()); }
     let say = |t: &str| { let _ = app.emit("status", t); };
     let c = reqwest::Client::new();
     let dirs = directories::ProjectDirs::from("dev", "example", "launcher").ok_or("Нет папки данных")?;
     let root = dirs.data_dir();
     let (libs, assets) = (root.join("libraries"), root.join("assets"));
-    let game = root.join("instances").join(&version);
+    let game = mods::instance(&version, &loader)?;
     let natives = game.join("natives");
     fs::create_dir_all(&natives).map_err(e)?;
 
@@ -124,17 +125,43 @@ async fn play(app: tauri::AppHandle, version: String, memory: u32, account: Opti
     let entry = m["versions"].as_array().and_then(|a| a.iter().find(|v| s(&v["id"]) == version)).ok_or("Версия не найдена")?;
     let v = json(&c, s(&entry["url"])).await?;
 
+    say("Готовлю Java…");
+    let component = v["javaVersion"]["component"].as_str().unwrap_or("java-runtime-gamma");
+    let java = ensure_java(&c, root, component).await?;
+    let extra = if loader == "vanilla" { Value::Null } else {
+        say("Ставлю загрузчик модов, это может занять несколько минут…");
+        mods::prepare(&c, &version, &loader, &java).await?
+    };
+    let id = extra["id"].as_str().unwrap_or(&version).to_string();
+
     let mut files: Vec<(String, PathBuf, String)> = vec![];
     let mut add = |d: &Value, p: PathBuf| files.push((s(&d["url"]).into(), p, s(&d["sha1"]).into()));
     let mut cp = vec![];
-    for l in v["libraries"].as_array().ok_or("Нет библиотек")? {
-        let a = &l["downloads"]["artifact"];
-        if a.is_null() || !allowed(&l["rules"], false) || !natives_match(s(&l["name"])) { continue; }
-        let p = libs.join(s(&a["path"]));
-        cp.push(p.to_string_lossy().into_owned());
-        add(a, p);
+    let mut taken = std::collections::HashSet::new();
+    // Библиотеки загрузчика идут первыми и заменяют одноимённые ванильные.
+    for l in extra["libraries"].as_array().into_iter().flatten().chain(v["libraries"].as_array().ok_or("Нет библиотек")?) {
+        let name = s(&l["name"]);
+        if !allowed(&l["rules"], false) || !natives_match(name) { continue; }
+        let parts: Vec<&str> = name.split(':').collect();
+        if !taken.insert((parts.first().copied(), parts.get(1).copied(), parts.get(3).copied())) { continue; }
+        let art = &l["downloads"]["artifact"];
+        if !art.is_null() {
+            let p = libs.join(s(&art["path"]));
+            cp.push(p.to_string_lossy().into_owned());
+            if !s(&art["url"]).is_empty() { add(art, p); }
+        } else if let Some(base) = l["url"].as_str() {
+            let rel = mods::maven_path(name);
+            let url = format!("{}/{rel}", base.trim_end_matches('/'));
+            let sha = match l["sha1"].as_str() {
+                Some(h) => h.to_string(),
+                None => c.get(format!("{url}.sha1")).send().await.map_err(e)?.error_for_status().map_err(e)?.text().await.map_err(e)?.trim().into(),
+            };
+            let p = libs.join(rel);
+            cp.push(p.to_string_lossy().into_owned());
+            add(&serde_json::json!({"url": url, "sha1": sha}), p);
+        }
     }
-    let client = root.join("versions").join(format!("{version}.jar"));
+    let client = root.join("versions").join(&id).join(format!("{id}.jar"));
     cp.push(client.to_string_lossy().into_owned());
     add(&v["downloads"]["client"], client);
 
@@ -156,13 +183,11 @@ async fn play(app: tauri::AppHandle, version: String, memory: u32, account: Opti
         done += 1;
         if done % 25 == 0 || done == total { let _ = app.emit("progress", done * 100 / total); }
     }
-    say("Готовлю Java…");
-    let component = v["javaVersion"]["component"].as_str().unwrap_or("java-runtime-gamma");
-    let java = ensure_java(&c, root, component).await?;
 
     let text = |p: &Path| p.to_string_lossy().into_owned();
     let vars = [
-        ("auth_player_name", name), ("version_name", version.clone()),
+        ("auth_player_name", name), ("version_name", id.clone()), ("library_directory", text(&libs)),
+        ("classpath_separator", if cfg!(windows) { ";" } else { ":" }.to_string()),
         ("game_directory", text(&game)), ("assets_root", text(&assets)),
         ("assets_index_name", s(&idx["id"]).into()), ("auth_uuid", uuid),
         ("auth_access_token", token), ("clientid", "0".into()), ("auth_xuid", "0".into()),
@@ -191,8 +216,10 @@ async fn play(app: tauri::AppHandle, version: String, memory: u32, account: Opti
         .current_dir(&game)
         .arg(format!("-Xmx{memory}G"))
         .args(expand(&v["arguments"]["jvm"]))
-        .arg(s(&v["mainClass"]))
+        .args(expand(&extra["arguments"]["jvm"]))
+        .arg(extra["mainClass"].as_str().unwrap_or(s(&v["mainClass"])))
         .args(expand(&v["arguments"]["game"]))
+        .args(expand(&extra["arguments"]["game"]))
         .stdout(log.try_clone().map_err(e)?)
         .stderr(log)
         .spawn()
@@ -208,7 +235,7 @@ async fn play(app: tauri::AppHandle, version: String, memory: u32, account: Opti
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![versions, play, auth::accounts, auth::remove_account, auth::login_start, auth::login_finish])
+        .invoke_handler(tauri::generate_handler![versions, play, auth::accounts, auth::remove_account, auth::login_start, auth::login_finish, mods::search, mods::install, mods::open_folder])
         .run(tauri::generate_context!())
         .expect("не удалось открыть окно");
 }

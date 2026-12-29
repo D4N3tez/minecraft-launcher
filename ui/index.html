@@ -57,6 +57,7 @@ input[type=range]{width:100%;margin:14px 0;accent-color:#0a7aff}
 <button role="tab" aria-selected="true" data-tab="play">Игра</button>
 <button role="tab" aria-selected="false" data-tab="acc">Аккаунты</button>
 <button role="tab" aria-selected="false" data-tab="wear">Гардероб</button>
+<button role="tab" aria-selected="false" data-tab="shop">Моды</button>
 <button role="tab" aria-selected="false" data-tab="settings">Настройки</button>
 <small>Неофициальный продукт. Не связан с Mojang и Microsoft.</small></nav>
 <main id="box">
@@ -66,6 +67,7 @@ input[type=range]{width:100%;margin:14px 0;accent-color:#0a7aff}
 <div class="field">Версия игры
 <button class="pick" id="ver" aria-haspopup="listbox" aria-expanded="false" disabled><span id="cur">Загрузка…</span><b>⌃⌄</b></button>
 <ul class="menu" id="menu" role="listbox" tabindex="-1" hidden></ul></div>
+<div class="field" style="flex:.6">Загрузчик<select class="pick" id="loader"><option value="vanilla">Ванилла</option><option value="forge">Forge</option><option value="fabric">Fabric</option></select></div>
 <button id="go" disabled>Играть в демо</button></div>
 <div class="bar"><i id="fill"></i></div>
 <p id="status" role="status">Загружаю список версий…</p>
@@ -76,6 +78,13 @@ input[type=range]{width:100%;margin:14px 0;accent-color:#0a7aff}
 <div id="codebox" hidden><p>Вручную наберите в браузере <b>microsoft.com/link</b> и введите код:</p>
 <h2 id="code" style="user-select:all;letter-spacing:3px"></h2><button class="pick" id="copy">Скопировать код</button></div>
 <p id="accmsg" role="status"></p></section>
+<section id="shop" hidden><h2>Каталог</h2>
+<div class="launch" style="margin:0"><select class="pick" id="kind" style="width:auto"><option value="mod">Моды</option><option value="resourcepack">Текстуры</option><option value="shader">Шейдеры</option></select>
+<input class="pick" id="q" placeholder="Поиск на Modrinth" style="flex:1"><button class="pick" id="find" style="width:auto">Найти</button></div>
+<p id="shopmsg" role="status">Версия и загрузчик берутся с вкладки «Игра». Для шейдеров: Fabric и мод Iris, или OptiFine.</p>
+<div id="hits"></div>
+<button class="pick" id="folder">Открыть папку сборки</button>
+<p>OptiFine: скачайте .jar с optifine.net, выберите Forge и положите файл в папку mods.</p></section>
 <section id="wear" hidden><h2>Гардероб</h2>
 <div class="wardrobe"><div class="stage man"><i id="hat"></i><i class="head"></i><i class="body"></i><i class="legs"></i></div>
 <div class="items">
@@ -127,7 +136,7 @@ invoke('versions').then(list=>{
 }).catch(e=>say('Список версий не загрузился. Проверьте интернет и перезапустите. '+e));
 $('go').onclick=async()=>{
   close(); $('go').disabled=ver.disabled=true; $('fill').style.width='0'; $('box').classList.add('busy');
-  try{say(await invoke('play',{version,memory:Number($('mem').value),account}))}
+  try{say(await invoke('play',{version,memory:Number($('mem').value),account,loader:$('loader').value}))}
   catch(e){say(e)}
   $('go').disabled=ver.disabled=false; $('box').classList.remove('busy');
 };
@@ -161,5 +170,30 @@ $('add').onclick=async()=>{
 };
 $('copy').onclick=()=>navigator.clipboard.writeText($('code').textContent);
 showAccounts();
+const target=()=>({version,loader:$('loader').value});
+const note=m=>$('shopmsg').textContent=m;
+$('folder').onclick=()=>invoke('open_folder',target()).catch(note);
+$('find').onclick=async()=>{
+  const kind=$('kind').value, t=target();
+  if(kind==='mod'&&t.loader==='vanilla')return note('Для модов выберите Forge или Fabric на вкладке «Игра».');
+  note('Ищу…'); $('hits').replaceChildren();
+  try{
+    const list=await invoke('search',{query:$('q').value,kind,...t});
+    note(list.length?`Для ${t.version} (${t.loader})`:'Ничего не найдено');
+    $('hits').replaceChildren(...list.map(h=>{
+      const row=document.createElement('div'); row.style.cssText='display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)';
+      const info=document.createElement('div'); info.style.flex='1';
+      const name=document.createElement('b'); name.textContent=h.title;
+      const text=document.createElement('div'); text.textContent=h.description; text.style.color='var(--mute)';
+      info.append(name,text);
+      const btn=document.createElement('button'); btn.className='pick'; btn.style.width='auto'; btn.textContent='Установить';
+      btn.onclick=async()=>{btn.disabled=true; btn.textContent='…';
+        try{await invoke('install',{id:h.project_id,kind,...t}); btn.textContent='✓ Готово'}
+        catch(e){btn.disabled=false; btn.textContent='Установить'; note(e)}};
+      row.append(info,btn); return row;
+    }));
+  }catch(e){note(e)}
+};
+$('q').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
 </script>
 </html>
