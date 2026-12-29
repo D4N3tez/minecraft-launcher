@@ -52,6 +52,9 @@ input[type=range]{width:100%;margin:14px 0;accent-color:#0a7aff}
 [hidden]{display:none!important}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+#model{position:absolute;left:50%;top:50%;transform-style:preserve-3d}
+#model div{position:absolute;transform-style:preserve-3d}
+#model i{position:absolute;image-rendering:pixelated;backface-visibility:hidden;-webkit-backface-visibility:hidden}
 </style>
 <nav role="tablist"><h1>D4N3</h1>
 <button role="tab" aria-selected="true" data-tab="play">Игра</button>
@@ -88,8 +91,8 @@ input[type=range]{width:100%;margin:14px 0;accent-color:#0a7aff}
 <button class="pick" id="folder">Открыть папку сборки</button>
 <p>OptiFine: скачайте .jar с optifine.net, выберите Forge и положите файл в папку mods.</p></section>
 <section id="wear" hidden><h2>Гардероб</h2>
-<div class="wardrobe"><div class="stage" style="display:flex;align-items:center;justify-content:center;gap:10px;width:190px;flex:none">
-<canvas id="skin" width="16" height="32" style="width:112px;image-rendering:pixelated"></canvas><canvas id="cape" width="10" height="16" style="width:45px;image-rendering:pixelated"></canvas></div>
+<div class="wardrobe"><div class="stage" id="view" title="Потяните, чтобы повернуть" style="width:190px;flex:none;perspective:700px;cursor:grab;touch-action:none;overflow:hidden">
+<div id="model"></div></div>
 <div style="flex:1;min-width:0">
 <label class="field">Ник игрока или ссылка на .png<input class="pick" id="src" placeholder="Например, jeb_"></label>
 <div class="launch" style="margin:8px 0"><select class="pick" id="variant"><option value="classic">Обычные руки</option><option value="slim">Тонкие руки</option></select><button class="pick" id="show">Показать</button></div>
@@ -149,25 +152,45 @@ $('go').onclick=async()=>{
 let skinUrl='';
 const wnote=m=>$('wmsg').textContent=m;
 const secure=u=>u.replace(/^http:/,'https:');
-function draw(id,url,parts){
-  const c=$(id), g=c.getContext('2d'); g.clearRect(0,0,c.width,c.height);
+const S=6;
+let capeUrl='', turn=25, tilt=-8;
+// Коробка из шести граней; u, v: место развёртки на текстуре.
+function box(url,texH,[w,h,d],[u,v],[x,y,z=0],grow=1,back=false){
+  const part=document.createElement('div');
+  part.style.transform=`translate3d(${x*S}px,${y*S}px,${z*S}px) rotateY(${back?180:0}deg) scale3d(${grow},${grow},${grow})`;
+  [[u+d,v+d,w,h,'',d],[u+2*d+w,v+d,w,h,'rotateY(180deg)',d],[u,v+d,d,h,'rotateY(-90deg)',w],[u+d+w,v+d,d,h,'rotateY(90deg)',w],
+   [u+d,v,w,d,'rotateX(90deg)',h],[u+d+w,v,w,d,'rotateX(-90deg)',h]].forEach(([sx,sy,fw,fh,rot,depth])=>{
+    const f=document.createElement('i');
+    f.style.cssText=`width:${fw*S}px;height:${fh*S}px;left:${-fw*S/2}px;top:${-fh*S/2}px;background:url("${encodeURI(url)}") ${-sx*S}px ${-sy*S}px/${64*S}px ${texH*S}px;transform:${rot} translateZ(${depth*S/2}px)`;
+    part.append(f);
+  });
+  return part;
+}
+const spin=()=>$('model').style.transform=`rotateX(${tilt}deg) rotateY(${turn}deg)`;
+function render(){
+  const url=skinUrl, slim=$('variant').value==='slim', a=slim?3:4;
+  $('model').replaceChildren(); spin();
   if(!url)return;
   const img=new Image();
-  img.onload=()=>parts(img).forEach(([sx,sy,w,h,x,y])=>g.drawImage(img,sx,sy,w,h,x,y,w,h));
   img.onerror=()=>wnote('Не удалось открыть картинку');
+  img.onload=()=>{
+    if(url!==skinUrl)return;
+    const H=img.height>=64?64:32, ax=4+a/2, add=(...p)=>$('model').append(box(url,H,...p));
+    $('model').replaceChildren();
+    add([8,8,8],[0,0],[0,-12]); add([8,8,8],[32,0],[0,-12],1.12);
+    add([8,12,4],[16,16],[0,-2]); add([a,12,4],[40,16],[-ax,-2]); add([4,12,4],[0,16],[-2,10]);
+    add([a,12,4],H===64?[32,48]:[40,16],[ax,-2]); add([4,12,4],H===64?[16,48]:[0,16],[2,10]);
+    if(H===64){add([8,12,4],[16,32],[0,-2],1.07); add([a,12,4],[40,32],[-ax,-2],1.07); add([a,12,4],[48,48],[ax,-2],1.07); add([4,12,4],[0,32],[-2,10],1.07); add([4,12,4],[0,48],[2,10],1.07)}
+    if(capeUrl)$('model').append(box(capeUrl,32,[10,16,1],[0,0],[0,0,-3],1,true));
+  };
   img.src=url;
 }
-function preview(url,variant){
-  skinUrl=url; $('variant').value=variant; $('wearit').disabled=!url;
-  const a=variant==='slim'?3:4;
-  draw('skin',url,img=>{
-    const list=[[8,8,8,8,4,0],[40,8,8,8,4,0],[20,20,8,12,4,8],[44,20,a,12,4-a,8],[4,20,4,12,4,20]];
-    // Старые скины 64×32 не имеют отдельной левой стороны.
-    list.push(...(img.height>=64?[[36,52,a,12,12,8],[20,52,4,12,8,20]]:[[44,20,a,12,12,8],[4,20,4,12,8,20]]));
-    return list;
-  });
-}
-const capeArt=url=>draw('cape',url,()=>[[1,1,10,16,0,0]]);
+function preview(url,variant){skinUrl=url; $('variant').value=variant; $('wearit').disabled=!url; render()}
+const capeArt=url=>{capeUrl=url; render()};
+let from=null;
+$('view').onpointerdown=e=>{from=[e.clientX,e.clientY]; $('view').setPointerCapture(e.pointerId)};
+$('view').onpointermove=e=>{if(!from)return; turn+=(e.clientX-from[0])*.8; tilt=Math.max(-45,Math.min(45,tilt-(e.clientY-from[1])*.4)); from=[e.clientX,e.clientY]; spin()};
+$('view').onpointerup=$('view').onpointercancel=()=>from=null;
 async function openWear(){
   $('capes').replaceChildren(); capeArt('');
   if(!account)return wnote('Сначала войдите в аккаунт на вкладке «Аккаунты».');
@@ -206,5 +229,75 @@ $('wearit').onclick=async()=>{
   catch(e){wnote(e)}
   $('wearit').disabled=false;
 };
+let account=null;
+async function showAccounts(pick){
+  const list=await invoke('accounts');
+  let saved=pick; try{saved=saved||localStorage.getItem('acc')}catch{}
+  account=(list.find(a=>a.uuid===saved)||list[0]||{}).uuid||null;
+  try{localStorage.setItem('acc',account||'')}catch{}
+  $('list').replaceChildren(...list.map(a=>{
+    const row=document.createElement('div'); row.style.cssText='display:flex;gap:8px;margin-bottom:8px';
+    const use=document.createElement('button'); use.className='pick'; use.textContent=(a.uuid===account?'✓ ':'')+a.name; use.onclick=()=>showAccounts(a.uuid);
+    const del=document.createElement('button'); del.textContent='Выйти'; del.onclick=async()=>{try{await invoke('remove_account',{uuid:a.uuid});await showAccounts()}catch(e){$('accmsg').textContent=e}};
+    row.append(use,del); return row;
+  }));
+  const me=list.find(a=>a.uuid===account);
+  $('go').textContent=me?'Играть: '+me.name:'Играть в демо';
+}
+$('add').onclick=async()=>{
+  $('add').disabled=true; $('accmsg').textContent='';
+  try{
+    const d=await invoke('login_start');
+    $('code').textContent=d.user_code; $('codebox').hidden=false; $('accmsg').textContent='Жду входа…';
+    const id=await invoke('login_finish',{deviceCode:d.device_code,interval:d.interval,expires:d.expires_in});
+    await showAccounts(id); $('accmsg').textContent='Вход выполнен';
+  }catch(e){$('accmsg').textContent=e}
+  $('codebox').hidden=true; $('add').disabled=false;
+};
+$('copy').onclick=()=>navigator.clipboard.writeText($('code').textContent);
+showAccounts();
+
+const note=m=>$('shopmsg').textContent=m;
+$('folder').onclick=()=>invoke('open_folder',{version,loader:$('loader').value}).catch(note);
+let offset=0, request=0;
+function card(h,kind,t){
+  const row=document.createElement('div'); row.style.cssText='display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)';
+  const icon=document.createElement('img'); icon.width=icon.height=44; icon.alt=''; icon.loading='lazy'; icon.style.cssText='border-radius:8px;background:var(--line)';
+  if(h.icon_url)icon.src=h.icon_url;
+  const info=document.createElement('div'); info.style.cssText='flex:1;min-width:0';
+  const name=document.createElement('b'); name.textContent=h.title;
+  const text=document.createElement('div'); text.textContent=h.description; text.style.color='var(--mute)';
+  const count=document.createElement('small'); count.textContent='⬇ '+Number(h.downloads).toLocaleString('ru'); count.style.color='var(--acc)';
+  info.append(name,text,count);
+  const btn=document.createElement('button'); btn.className='pick'; btn.style.width='auto'; btn.textContent='Установить';
+  btn.onclick=async()=>{btn.disabled=true; btn.textContent='Качаю…';
+    try{await invoke('install',{id:h.project_id,kind,...t}); btn.textContent='✓ Готово'}
+    catch(e){btn.disabled=false; btn.textContent='Установить'; note(e)}};
+  row.append(icon,info,btn); return row;
+}
+async function load(append){
+  if(!version)return;
+  const kind=$('kind').value, t={version,loader:$('loader').value}, mine=++request;
+  if(!append){offset=0; $('hits').replaceChildren()}
+  $('more').hidden=true; note('Загружаю…');
+  try{
+    const list=await invoke('search',{query:$('q').value.trim(),kind,offset,...t});
+    if(mine!==request)return;
+    offset+=list.length; $('hits').append(...list.map(h=>card(h,kind,t))); $('more').hidden=list.length<20;
+    const where=t.version+(kind==='mod'?', '+t.loader:'');
+    note(offset?'Для '+where:'Для '+where+' ничего нет. Попробуйте другую версию или загрузчик.');
+  }catch(e){if(mine===request)note('Не удалось загрузить: '+e)}
+}
+function openShop(){
+  if($('sver').options.length!==items.length)$('sver').replaceChildren(...items.map(li=>new Option(li.textContent)));
+  if($('loader').value==='vanilla')$('loader').value='fabric';
+  $('sver').value=version; $('sloader').value=$('loader').value; load();
+}
+document.querySelector('[data-tab=shop]').addEventListener('click',openShop);
+$('sver').onchange=()=>{choose($('sver').selectedIndex); load()};
+$('sloader').onchange=()=>{$('loader').value=$('sloader').value; load()};
+$('kind').onchange=$('find').onclick=()=>load();
+$('more').onclick=()=>load(true);
+$('q').onkeydown=e=>{if(e.key==='Enter')load()};
 </script>
 </html>
